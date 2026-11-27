@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validador de RUT</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #ffffff; --text: #1d2733; --muted: #6b7785;
+    --ok: #12805c; --ok-bg: #e3f5ec; --err: #c0392b; --err-bg: #fdecea;
+    --warn: #9a6700; --warn-bg: #fff4d6; --accent: #0b5cad; --border: #dde3ea;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.3rem; margin: 8px 0 4px; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0 0 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+          padding: 16px; margin-bottom: 16px; }
+  #reader { width: 100%; border-radius: 8px; overflow: hidden; }
+  #reader video { border-radius: 8px; }
+  .result { border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 16px;
+            border: 2px solid transparent; transition: background .2s; }
+  .result .big { font-size: 2rem; font-weight: 700; margin: 0; }
+  .result .rut { font-size: 1.1rem; margin: 6px 0 0; }
+  .result .extra { font-size: .95rem; margin: 6px 0 0; color: var(--muted); }
+  .idle { background: var(--card); border-color: var(--border); color: var(--muted); }
+  .ok { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+  .err { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+  .warn { background: var(--warn-bg); border-color: var(--warn); color: var(--warn); }
+  button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--accent);
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row input { flex: 1; min-width: 0; }
+  input { font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 8px; width: 100%; }
+  label { display: block; font-size: .85rem; color: var(--muted); margin: 10px 0 4px; }
+  .status { font-size: .8rem; color: var(--muted); margin-top: 8px; }
+  details summary { cursor: pointer; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Validador de RUT</h1>
+  <p class="sub">Acerque el código QR de la cédula de identidad a la cámara.</p>
+
+  <div id="result" class="result idle">
+    <p class="big" id="resBig">Esperando lectura…</p>
+    <p class="rut" id="resRut"></p>
+    <p class="extra" id="resExtra"></p>
+  </div>
+
+  <div class="card">
+    <div id="reader"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="btnCam">Iniciar cámara</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label for="manualRut" style="margin-top:0">Ingreso manual de RUT</label>
+    <div class="row">
+      <input id="manualRut" placeholder="12.345.678-9" autocomplete="off">
+      <button id="btnManual">Validar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <details id="cfgBox">
+      <summary>Configuración de la planilla</summary>
+      <label for="cfgUrl">URL de la Google Sheet (compartida como "Cualquier persona con el enlace: Lector")</label>
+      <input id="cfgUrl" placeholder="https://docs.google.com/spreadsheets/d/…/edit">
+      <label for="cfgSheet">Nombre de la hoja (pestaña) — opcional</label>
+      <input id="cfgSheet" placeholder="Hoja 1">
+      <div class="row" style="margin-top:12px">
+        <button id="btnSave">Guardar y cargar</button>
+        <button id="btnReload" class="secondary">Recargar datos</button>
+      </div>
+    </details>
+    <div class="status" id="sheetStatus">Planilla no configurada.</div>
+  </div>
+</main>
+
+<script>
+/* ===== Configuración por defecto (opcional: rellenar para no configurar en cada equipo) ===== */
+const DEFAULT_SHEET_URL = "";   // ej: "https://docs.google.com/spreadsheets/d/XXXX/edit"
+const DEFAULT_SHEET_NAME = "";  // ej: "Inscritos"
+const REFRESH_MS = 60000;       // recarga automática de la planilla
+const COOLDOWN_MS = 3000;       // evita lecturas repetidas del mismo RUT
+
+/* ===== Utilidades RUT ===== */
+function cleanRut(s) {
+  return String(s || "").replace(/[^0-9kK]/g, "").toUpperCase();
+}
+function dvRut(num) {
+  let sum = 0, mul = 2;
+  for (let i = num.length - 1; i >= 0; i--) {
+    sum += parseInt(num[i], 10) * mul;
+    mul = mul === 7 ? 2 : mul + 1;
+  }
+  const r = 11 - (sum % 11);
+  return r === 11 ? "0" : r === 10 ? "K" : String(r);
+}
+function isValidRut(clean) {
+  if (!/^\d{7,8}[0-9K]$/.test(clean)) return false;
+  return dvRut(clean.slice(0, -1)) === clean.slice(-1);
+}
+function formatRut(clean) {
+  const num = clean.slice(0, -1), dv = clean.slice(-1);
+  return num.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "-" + dv;
+}
+
+/* Extrae el RUT del contenido del código de la cédula */
+function extractRut(text) {
+  // Cédula nueva: QR con URL ...?RUN=12345678-9&type=CEDULA&serial=...
+  try {
+    const u = new URL(text);
+    const run = u.searchParams.get("RUN") || u.searchParams.get("run");
+    if (run) {
+      const c = cleanRut(run);
+      if (isValidRut(c)) return c;
+    }
+  } catch (_) { /* no es URL */ }
+  // Respaldo: buscar patrón de RUT en el texto
+  const m = String(text).match(/(\d{1,2}\.?\d{3}\.?\d{3})-?([\dkK])/);
+  if (m) {
+    const c = cleanRut(m[1] + m[2]);
+    if (isValidRut(c)) return c;
+  }
+  // Cédula antigua (PDF417): los primeros 9 caracteres = RUN + DV
+  const head = cleanRut(String(text).slice(0, 9));
+  if (isValidRut(head)) return head;
+  return null;
+}
+
+/* ===== Planilla ===== */
+let registry = new Map(); // rut limpio -> fila (objeto)
+let headers = [];
+let loading = false;
+
+function getSheetId(url) {
+  const m = String(url).match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return m ? m[1] : null;
+}
+
+function parseCSV(text) {
+  const rows = []; let row = []; let field = ""; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else q = false;
+      } else field += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (ch !== "\r") field += ch;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+function cfg() {
+  let url = DEFAULT_SHEET_URL, sheet = DEFAULT_SHEET_NAME;
+  try {
+    url = localStorage.getItem("rut.sheetUrl") || url;
+    sheet = localStorage.getItem("rut.sheetName") ?? sheet;
+  } catch (_) {}
+  return { url, sheet };
+}
+
+async function loadSheet() {
+  const { url, sheet } = cfg();
+  const status = document.getElementById("sheetStatus");
+  const id = getSheetId(url);
+  if (!id) { status.textContent = "Planilla no configurada."; document.getElementById("cfgBox").open = true; return; }
+  if (loading) return;
+  loading = true;
+  status.textContent = "Cargando planilla…";
+  try {
+    let csvUrl = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv`;
+    if (sheet) csvUrl += `&sheet=${encodeURIComponent(sheet)}`;
+    const res = await fetch(csvUrl + `&_=${Date.now()}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const text = await res.text();
+    if (text.trim().startsWith("<")) throw new Error("La planilla no es pública (compártala como lector con el enlace).");
+    const rows = parseCSV(text);
+    headers = (rows[0] || []).map(h => h.trim());
+    const rutCol = headers.findIndex(h => /\brut\b|\brun\b/i.test(h));
+    const map = new Map();
+    for (const r of rows.slice(1)) {
+      const obj = {};
+      headers.forEach((h, i) => obj[h] = (r[i] || "").trim());
+      const cells = rutCol >= 0 ? [r[rutCol]] : r; // sin columna RUT: busca en todas
+      for (const c of cells) {
+        const k = cleanRut(c);
+        if (isValidRut(k)) { map.set(k, obj); break; }
+      }
+    }
+    registry = map;
+    status.textContent = `Planilla cargada: ${map.size} RUT · ${new Date().toLocaleTimeString("es-CL")}`
+      + (rutCol < 0 ? " (sin columna 'RUT', se revisan todas las columnas)" : "");
+  } catch (e) {
+    status.textContent = "Error al cargar planilla: " + e.message;
+  } finally { loading = false; }
+}
+
+/* ===== Resultado ===== */
+function showResult(kind, big, rut, extra) {
+  const box = document.getElementById("result");
+  box.className = "result " + kind;
+  document.getElementById("resBig").textContent = big;
+  document.getElementById("resRut").textContent = rut || "";
+  document.getElementById("resExtra").textContent = extra || "";
+  if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 120 : [80, 60, 80]);
+}
+
+function nameOf(row) {
+  if (!row) return "";
+  const keys = Object.keys(row);
+  const n = keys.find(k => /nombre|name/i.test(k));
+  const a = keys.find(k => /apellido/i.test(k));
+  return [n && row[n], a && row[a]].filter(Boolean).join(" ");
+}
+
+function checkRut(clean) {
+  if (!clean || !isValidRut(clean)) {
+    showResult("warn", "RUT inválido", clean ? formatRut(clean) : "", "Verifique el documento.");
+    return;
+  }
+  if (!getSheetId(cfg().url)) {
+    showResult("warn", "Sin planilla", formatRut(clean), "Configure la Google Sheet.");
+    return;
+  }
+  const row = registry.get(clean);
+  if (row) showResult("ok", "✔ REGISTRADO", formatRut(clean), nameOf(row));
+  else showResult("err", "✖ NO REGISTRADO", formatRut(clean), "");
+}
+
+/* ===== Cámara ===== */
+let scanner = null, scanning = false, lastRut = "", lastTime = 0;
+
+function onScan(text) {
+  const rut = extractRut(text);
+  const now = Date.now();
+  if (rut && rut === lastRut && now - lastTime < COOLDOWN_MS) return;
+  lastRut = rut || ""; lastTime = now;
+  if (!rut) { showResult("warn", "Código no reconocido", "", "No se encontró un RUT en el código."); return; }
+  checkRut(rut);
+}
+
+async function toggleCamera() {
+  const btn = document.getElementById("btnCam");
+  if (scanning) {
+    await scanner.stop(); scanning = false; btn.textContent = "Iniciar cámara"; return;
+  }
+  if (!scanner) {
+    const F = Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode("reader", { formatsToSupport: [F.QR_CODE, F.PDF_417], verbose: false });
+  }
+  try {
+    await scanner.start({ facingMode: "environment" },
+      { fps: 10, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.8); return { width: s, height: s }; } },
+      onScan, () => {});
+    scanning = true; btn.textContent = "Detener cámara";
+  } catch (e) {
+    showResult("warn", "Sin acceso a cámara", "", "Permita la cámara y use HTTPS. " + (e.message || e));
+  }
+}
+
+/* ===== Eventos ===== */
+document.getElementById("btnCam").onclick = toggleCamera;
+document.getElementById("btnManual").onclick = () => {
+  checkRut(cleanRut(document.getElementById("manualRut").value));
+};
+document.getElementById("manualRut").addEventListener("keydown", e => {
+  if (e.key === "Enter") document.getElementById("btnManual").click();
+});
+document.getElementById("btnSave").onclick = () => {
+  try {
+    localStorage.setItem("rut.sheetUrl", document.getElementById("cfgUrl").value.trim());
+    localStorage.setItem("rut.sheetName", document.getElementById("cfgSheet").value.trim());
+  } catch (_) {}
+  loadSheet();
+};
+document.getElementById("btnReload").onclick = loadSheet;
+
+(function init() {
+  const { url, sheet } = cfg();
+  document.getElementById("cfgUrl").value = url;
+  document.getElementById("cfgSheet").value = sheet;
+  loadSheet();
+  setInterval(loadSheet, REFRESH_MS);
+})();
+</script>
+</body>
+</html>

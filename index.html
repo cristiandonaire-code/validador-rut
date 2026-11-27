@@ -62,6 +62,14 @@
   .sedes { display: flex; flex-direction: column; gap: 10px; overflow: auto; }
   .sedes button { background: var(--panel); border: 1px solid var(--border); text-align: left; }
   .sedes button.sel { border-color: var(--accent); background: #1c3350; }
+  .sheet.login { z-index: 30; justify-content: center; align-items: center; }
+  .login-box { width: 100%; max-width: 420px; text-align: center; display: flex; flex-direction: column; gap: 12px; }
+  .login-icon { font-size: 3.5rem; }
+  a.btn.google { display: flex; align-items: center; justify-content: center; gap: 10px;
+                 background: #fff; color: #1f1f1f; border: 1px solid #dadce0; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .user { font-size: .75rem; color: var(--muted); text-align: right; margin-top: -6px; margin-bottom: 8px; min-height: 1em; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -70,6 +78,7 @@
     <h1>Validador RUT</h1>
     <div class="lugar" id="btnLugar" role="button" aria-label="Cambiar lugar">📍 <span id="lugarTxt">Sin lugar</span></div>
   </header>
+  <div class="user" id="userTxt"></div>
 
   <div class="cam">
     <div id="reader"></div>
@@ -97,6 +106,19 @@
   <h2>Seleccione el lugar</h2>
   <p>Este celular registrará todas las lecturas en el lugar elegido.</p>
   <div class="sedes" id="sedes"><div class="status">Cargando lugares…</div></div>
+</div>
+
+<div class="sheet login" id="login">
+  <div class="login-box">
+    <div class="login-icon">🔐</div>
+    <h2 id="loginTitle">Verificando sesión…</h2>
+    <p id="loginText">Comprobando la cuenta RedSalud de este navegador.</p>
+    <a class="btn google" id="btnLogin" href="#" hidden>
+      <svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+      Iniciar sesión con Google
+    </a>
+    <button class="ghost" id="btnRetry" hidden>Ya inicié sesión, reintentar</button>
+  </div>
 </div>
 
 <script>
@@ -136,13 +158,13 @@ const store = {
 };
 let lugar = store.get("rut.lugar") || "";
 
-// Lugar elegido en la página de respaldo de Google (?lugar=...)
+// Vuelta desde las páginas de Google (?g=1 y opcionalmente ?lugar=...)
+let vieneDeGoogle = false;
 (function () {
   const q = new URLSearchParams(location.search);
-  if (q.get("lugar")) {
-    lugar = q.get("lugar"); store.set("rut.lugar", lugar);
-    history.replaceState(null, "", location.pathname);
-  }
+  vieneDeGoogle = q.get("g") === "1";
+  if (q.get("lugar")) { lugar = q.get("lugar"); store.set("rut.lugar", lugar); }
+  if (location.search) history.replaceState(null, "", location.pathname);
 })();
 
 /* ===== Backend: JSONP con la sesión RedSalud del navegador ===== */
@@ -153,9 +175,12 @@ function jsonp(params) {
     const cb = "__vr" + Date.now() + "_" + (seq++);
     const s = document.createElement("script");
     const done = () => { clearTimeout(t); delete window[cb]; s.remove(); };
+    let answered = false;
     const t = setTimeout(() => { done(); reject(new AuthError("Sin respuesta")); }, TIMEOUT_MS);
-    window[cb] = data => { done(); resolve(data); };
+    window[cb] = data => { answered = true; done(); resolve(data); };
+    // Sin sesión Google redirige a su página de login: el script falla o carga sin llamar al callback
     s.onerror = () => { done(); reject(new AuthError("Requiere iniciar sesión")); };
+    s.onload = () => setTimeout(() => { if (!answered) { done(); reject(new AuthError("Requiere iniciar sesión")); } }, 0);
     s.src = EXEC_URL + "?" + new URLSearchParams({ ...params, callback: cb }).toString();
     document.head.appendChild(s);
   });
@@ -252,7 +277,7 @@ document.addEventListener("visibilitychange", async () => {
   if (document.hidden && scanning) {
     try { await scanner.stop(); } catch (_) {}
     scanning = false; $("camMsg").style.display = "flex";
-  } else if (!document.hidden && lugar) startCamera();
+  } else if (!document.hidden && lugar && !$("login").classList.contains("show")) startCamera();
 });
 document.addEventListener("pointerdown", unlockAudio, { once: true });
 
@@ -263,6 +288,49 @@ $("btnManual").onclick = () => {
 };
 $("manualRut").addEventListener("keydown", e => { if (e.key === "Enter") $("btnManual").click(); });
 
+/* ===== Sesión RedSalud (SSO Google) ===== */
+const LOGIN_URL = EXEC_URL + "?action=login";
+let sedesCache = null;
+
+function showLogin(state, msg) {
+  $("login").classList.add("show");
+  const verifying = state === "verificando";
+  $("loginTitle").textContent = verifying ? "Verificando sesión…"
+    : state === "error" ? "No se pudo verificar" : "Inicie sesión con su cuenta RedSalud";
+  $("loginText").textContent = msg || (verifying
+    ? "Comprobando la cuenta RedSalud de este navegador."
+    : "Para registrar asistencia debe ingresar con su cuenta Google @redsalud.cl.");
+  $("btnLogin").href = LOGIN_URL;
+  $("btnLogin").hidden = verifying || state === "error";
+  $("btnRetry").hidden = verifying;
+}
+function hideLogin() { $("login").classList.remove("show"); }
+
+async function checkSession() {
+  showLogin("verificando");
+  try {
+    const r = await jsonp({ action: "sedes" });
+    if (!r.ok) throw new Error(r.error || "Error");
+    sedesCache = r.sedes;
+    $("userTxt").textContent = r.usuario ? "👤 " + r.usuario : "";
+    store.set("rut.modo", "directo");
+    hideLogin(); afterSession();
+  } catch (e) {
+    if (!(e instanceof AuthError)) { showLogin("error", e.message); return; }
+    if (vieneDeGoogle) {
+      // El navegador ya pasó por el login de Google pero bloquea la llamada directa
+      // (p. ej. Safari): cada lectura se confirma en la página de Google.
+      store.set("rut.modo", "redireccion");
+      $("userTxt").textContent = "👤 Sesión RedSalud (confirmación en Google por lectura)";
+      hideLogin(); afterSession();
+    } else {
+      showLogin("login");
+    }
+  }
+}
+function afterSession() { renderLugar(); if (!lugar) openSheet(); else startCamera(); }
+$("btnRetry").onclick = checkSession;
+
 /* ===== Lugar ===== */
 function renderLugar() { $("lugarTxt").textContent = lugar || "Elegir lugar"; }
 async function openSheet() {
@@ -270,10 +338,14 @@ async function openSheet() {
   $("sheet").classList.add("show");
   box.innerHTML = '<div class="status">Cargando lugares…</div>';
   try {
-    const r = await jsonp({ action: "sedes" });
-    if (!r.ok) throw new Error(r.error || "Error");
+    let sedes = sedesCache;
+    if (!sedes) {
+      const r = await jsonp({ action: "sedes" });
+      if (!r.ok) throw new Error(r.error || "Error");
+      sedes = sedesCache = r.sedes;
+    }
     box.innerHTML = "";
-    for (const s of r.sedes) {
+    for (const s of sedes) {
       const b = document.createElement("button");
       b.textContent = s; if (s === lugar) b.className = "sel";
       b.onclick = () => {
@@ -283,12 +355,13 @@ async function openSheet() {
       };
       box.appendChild(b);
     }
-    if (!r.sedes.length) box.innerHTML = '<div class="status">No hay lugares en la hoja "Sedes".</div>';
+    if (!sedes.length) box.innerHTML = '<div class="status">No hay lugares en la hoja "Sedes".</div>';
   } catch (e) {
-    box.innerHTML = '<div class="status">Para continuar, inicie sesión con su cuenta RedSalud.</div>';
+    // Sin llamada directa: se elige el lugar en la página de Google (con login RedSalud)
+    box.innerHTML = '<div class="status">Elija el lugar en la página de Google.</div>';
     const a = document.createElement("a");
-    a.className = "btn"; a.textContent = "Iniciar sesión y elegir lugar";
-    a.href = EXEC_URL + "?action=sedes";
+    a.className = "btn"; a.textContent = "Elegir lugar";
+    a.href = LOGIN_URL;
     box.appendChild(a);
   }
 }
@@ -296,7 +369,7 @@ $("btnLugar").onclick = openSheet;
 
 /* ===== Inicio ===== */
 renderLugar();
-if (!lugar) openSheet(); else startCamera();
+checkSession();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>

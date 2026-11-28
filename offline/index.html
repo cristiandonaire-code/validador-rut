@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5cad">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Asistencia RUT">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icon.svg">
+<title>Asistencia RUT</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1720; --panel: #18222e; --text: #f2f5f8; --muted: #9aa8b6;
+    --accent: #2b7de0; --ok: #12a06e; --err: #d64541; --warn: #e0a100; --border: #2a3644;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); overscroll-behavior: none; }
+  [hidden] { display: none !important; }
+  .app { display: flex; flex-direction: column; min-height: 100%;
+         padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 12px); max-width: 560px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 0 10px; }
+  header h1 { font-size: 1.1rem; margin: 0; }
+  .pill { font-size: .85rem; color: var(--muted); background: var(--panel); border: 1px solid var(--border);
+          border-radius: 999px; padding: 6px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  label { display: block; font-size: .85rem; color: var(--muted); margin: 12px 0 6px; }
+  input { font: inherit; padding: 14px; border: 1px solid var(--border); border-radius: 12px;
+          background: var(--bg); color: var(--text); width: 100%; }
+  button { font: inherit; font-weight: 600; padding: 14px 18px; border-radius: 12px; border: 0;
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.danger { background: var(--err); }
+  button.block { width: 100%; margin-top: 14px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); font-size: .85rem; }
+
+  .stats { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 0 10px; }
+  .count { font-size: 2rem; font-weight: 800; }
+  .cam { position: relative; background: #000; border-radius: 16px; overflow: hidden; aspect-ratio: 1 / 1; }
+  #reader { width: 100%; height: 100%; }
+  #reader video { width: 100% !important; height: 100% !important; object-fit: cover; }
+  .cam-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+             justify-content: center; gap: 12px; text-align: center; padding: 20px; color: var(--muted); }
+  .manual { display: flex; gap: 8px; margin: 12px 0; }
+  .manual input { flex: 1; min-width: 0; background: var(--panel); }
+  .list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+  .list li { display: flex; justify-content: space-between; padding: 10px 2px; border-bottom: 1px solid var(--border); font-size: .95rem; }
+  .list li span:last-child { color: var(--muted); }
+
+  .overlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+             justify-content: center; text-align: center; padding: 24px; z-index: 10; }
+  .overlay.show { display: flex; }
+  .overlay.ok { background: var(--ok); } .overlay.dup { background: #0d7a55; }
+  .overlay.warn { background: var(--warn); color: #1d1600; }
+  .overlay .icon { font-size: 5rem; line-height: 1; }
+  .overlay .big { font-size: 2.2rem; font-weight: 800; margin: 12px 0 4px; }
+  .overlay .rut { font-size: 1.5rem; font-weight: 600; }
+  .overlay .extra { font-size: 1.05rem; margin-top: 10px; opacity: .9; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Asistencia RUT</h1>
+    <div class="pill" id="pillInfo">Sin captura</div>
+  </header>
+
+  <!-- 1. Inicio de captura -->
+  <section id="vStart">
+    <div class="card">
+      <h2>Nueva captura</h2>
+      <label for="inEvento">Evento o actividad</label>
+      <input id="inEvento" placeholder="Ej: Capacitación urgencias" autocomplete="off">
+      <label for="inLugar">Lugar</label>
+      <input id="inLugar" placeholder="Ej: Clínica Vitacura - Auditorio" autocomplete="off">
+      <button class="block" id="btnStart">Comenzar captura</button>
+    </div>
+    <div class="card" id="cardHist" hidden>
+      <h2>Capturas anteriores</h2>
+      <ul class="list" id="histList"></ul>
+    </div>
+    <p class="muted">Los datos se guardan solo en este celular hasta que envíe la lista por correo.</p>
+  </section>
+
+  <!-- 2. Captura en curso -->
+  <section id="vScan" hidden>
+    <div class="stats">
+      <span class="muted" id="scanInfo"></span>
+      <span><span class="count" id="count">0</span> <span class="muted">asistentes</span></span>
+    </div>
+    <div class="cam">
+      <div id="reader"></div>
+      <div class="cam-msg" id="camMsg">
+        <div>Cámara detenida</div>
+        <button id="btnCam">Iniciar cámara</button>
+      </div>
+    </div>
+    <div class="manual">
+      <input id="manualRut" placeholder="RUT manual: 12.345.678-9" autocomplete="off">
+      <button id="btnManual">OK</button>
+    </div>
+    <div class="card">
+      <h2>Últimos registros</h2>
+      <ul class="list" id="lastList"><li><span class="muted">Aún no hay registros</span></li></ul>
+    </div>
+    <button class="danger block" id="btnClose">Cerrar captura y enviar</button>
+  </section>
+
+  <!-- 3. Cierre y envío -->
+  <section id="vClose" hidden>
+    <div class="card">
+      <h2>Enviar asistentes</h2>
+      <p class="muted" id="closeInfo"></p>
+      <label for="inEmail">Correo destino (puede poner varios separados por coma)</label>
+      <input id="inEmail" type="email" inputmode="email" placeholder="nombre@redsalud.cl" autocomplete="email" multiple>
+      <button class="block" id="btnMail">✉️ Enviar por correo</button>
+      <button class="ghost block" id="btnShare">📎 Compartir archivo para Excel</button>
+      <button class="ghost block" id="btnBack">Volver a la captura</button>
+    </div>
+    <div class="card">
+      <button class="block" id="btnFinish">Terminar y comenzar nueva captura</button>
+      <p class="muted">La captura queda guardada en "Capturas anteriores" por si necesita reenviarla.</p>
+    </div>
+  </section>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="icon" id="ovIcon"></div>
+  <div class="big" id="ovBig"></div>
+  <div class="rut" id="ovRut"></div>
+  <div class="extra" id="ovExtra"></div>
+</div>
+
+<script>
+const RESULT_MS = 1800;
+const COOLDOWN_MS = 4000;
+const $ = id => document.getElementById(id);
+
+/* ===== RUT ===== */
+const cleanRut = s => String(s || "").replace(/[^0-9kK]/g, "").toUpperCase();
+function isValidRut(c) {
+  if (!/^\d{7,8}[0-9K]$/.test(c)) return false;
+  const num = c.slice(0, -1); let sum = 0, mul = 2;
+  for (let i = num.length - 1; i >= 0; i--) { sum += +num[i] * mul; mul = mul === 7 ? 2 : mul + 1; }
+  const r = 11 - (sum % 11);
+  return (r === 11 ? "0" : r === 10 ? "K" : String(r)) === c.slice(-1);
+}
+const formatRut = c => c.slice(0, -1).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "-" + c.slice(-1);
+function extractRut(text) {
+  try {
+    const u = new URL(text);
+    const c = cleanRut(u.searchParams.get("RUN") || u.searchParams.get("run"));
+    if (isValidRut(c)) return c;
+  } catch (_) {}
+  const m = String(text).match(/(\d{1,2}\.?\d{3}\.?\d{3})-?([\dkK])/);
+  if (m) { const c = cleanRut(m[1] + m[2]); if (isValidRut(c)) return c; }
+  const head = cleanRut(String(text).slice(0, 9));
+  return isValidRut(head) ? head : null;
+}
+
+/* ===== Base de datos local (IndexedDB) ===== */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open("asistencia-rut", 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        db.createObjectStore("capturas", { keyPath: "id" });
+        const a = db.createObjectStore("asistentes", { keyPath: ["capturaId", "rut"] });
+        a.createIndex("capturaId", "capturaId");
+      };
+      r.onsuccess = () => { this.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  tx(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(store, mode);
+      const out = fn(t.objectStore(store));
+      t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+      t.onerror = () => rej(t.error);
+    });
+  },
+  put(store, v) { return this.tx(store, "readwrite", s => s.put(v)); },
+  get(store, k) { return this.tx(store, "readonly", s => s.get(k)); },
+  all(store) { return this.tx(store, "readonly", s => s.getAll()); },
+  asistentes(capturaId) { return this.tx("asistentes", "readonly", s => s.index("capturaId").getAll(capturaId)); }
+};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (_) {} }
+};
+
+/* ===== Estado ===== */
+let captura = null;  // { id, evento, lugar, inicio, fin, estado }
+let lista = [];      // asistentes de la captura actual
+
+function ahora() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, "0");
+  return { fecha: p(d.getDate()) + "-" + p(d.getMonth() + 1) + "-" + d.getFullYear(),
+           hora: p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()), ts: d.getTime() };
+}
+function show(view) {
+  for (const v of ["vStart", "vScan", "vClose"]) $(v).hidden = v !== view;
+  if (view !== "vScan") stopCamera();
+  $("pillInfo").textContent = captura ? (captura.lugar || captura.evento || "Captura") : "Sin captura";
+}
+
+/* ===== Inicio ===== */
+$("btnStart").onclick = async () => {
+  unlockAudio();
+  const evento = $("inEvento").value.trim(), lugar = $("inLugar").value.trim();
+  if (!lugar) { $("inLugar").focus(); return; }
+  const t = ahora();
+  captura = { id: "c" + t.ts, evento, lugar, inicio: t.fecha + " " + t.hora, fin: "", estado: "abierta" };
+  await DB.put("capturas", captura);
+  store.set("rut.capturaActiva", captura.id);
+  store.set("rut.ultimoLugar", lugar);
+  lista = [];
+  renderScan(); show("vScan"); startCamera();
+};
+
+/* ===== Captura ===== */
+function renderScan() {
+  $("count").textContent = lista.length;
+  $("scanInfo").textContent = (captura.evento ? captura.evento + " · " : "") + captura.lugar;
+  const ul = $("lastList");
+  const ult = lista.slice().sort((a, b) => b.ts - a.ts).slice(0, 30);
+  ul.innerHTML = ult.length ? "" : '<li><span class="muted">Aún no hay registros</span></li>';
+  for (const a of ult) {
+    const li = document.createElement("li");
+    li.innerHTML = "<span></span><span></span>";
+    li.children[0].textContent = a.rut; li.children[1].textContent = a.hora;
+    ul.appendChild(li);
+  }
+}
+let busy = false, ovTimer = null;
+function overlay(kind, icon, big, rut, extra) {
+  $("overlay").className = "overlay show " + kind;
+  $("ovIcon").textContent = icon; $("ovBig").textContent = big;
+  $("ovRut").textContent = rut || ""; $("ovExtra").textContent = extra || "";
+  clearTimeout(ovTimer);
+  ovTimer = setTimeout(() => { $("overlay").className = "overlay"; busy = false; }, RESULT_MS);
+}
+$("overlay").onclick = () => { clearTimeout(ovTimer); $("overlay").className = "overlay"; busy = false; };
+
+async function registrar(c) {
+  if (busy || !captura) return;
+  busy = true;
+  if (!c || !isValidRut(c)) { beep("err"); overlay("warn", "⚠", "RUT INVÁLIDO", c ? formatRut(c) : "", "Revise el documento"); return; }
+  const rut = formatRut(c);
+  const prev = lista.find(a => a.rut === rut);
+  if (prev) { beep("dup"); overlay("dup", "✔", "YA REGISTRADO", rut, "A las " + prev.hora); return; }
+  const t = ahora();
+  const reg = { capturaId: captura.id, rut, fecha: t.fecha, hora: t.hora, ts: t.ts };
+  try {
+    await DB.put("asistentes", reg);
+    lista.push(reg); renderScan();
+    beep("ok"); overlay("ok", "✔", "REGISTRADO", rut, "N° " + lista.length + " · " + t.hora);
+  } catch (e) {
+    beep("err"); overlay("warn", "⚠", "NO SE PUDO GUARDAR", rut, String(e && e.message || e));
+  }
+}
+
+/* ===== Cámara ===== */
+let scanner = null, scanning = false, lastRut = "", lastTime = 0;
+function onScan(text) {
+  if (busy) return;
+  const c = extractRut(text), now = Date.now();
+  if (c && c === lastRut && now - lastTime < COOLDOWN_MS) return;
+  lastRut = c || ""; lastTime = now;
+  if (!c) { busy = true; beep("err"); overlay("warn", "⚠", "CÓDIGO NO RECONOCIDO", "", "Use el QR de la cédula"); return; }
+  registrar(c);
+}
+async function startCamera() {
+  if (scanning) return;
+  if (!scanner) {
+    const F = Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode("reader", { formatsToSupport: [F.QR_CODE, F.PDF_417], verbose: false });
+  }
+  try {
+    await scanner.start({ facingMode: "environment" },
+      { fps: 12, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.75); return { width: s, height: s }; } },
+      onScan, () => {});
+    scanning = true; $("camMsg").style.display = "none";
+  } catch (e) {
+    $("camMsg").style.display = "flex";
+    $("camMsg").firstElementChild.textContent = "No se pudo abrir la cámara. Revise los permisos del navegador.";
+  }
+}
+async function stopCamera() {
+  if (!scanning) return;
+  try { await scanner.stop(); } catch (_) {}
+  scanning = false; $("camMsg").style.display = "flex";
+}
+$("btnCam").onclick = () => { unlockAudio(); startCamera(); };
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopCamera(); else if (!$("vScan").hidden) startCamera();
+});
+$("btnManual").onclick = () => {
+  unlockAudio(); registrar(cleanRut($("manualRut").value)); $("manualRut").value = ""; $("manualRut").blur();
+};
+$("manualRut").addEventListener("keydown", e => { if (e.key === "Enter") $("btnManual").click(); });
+
+/* ===== Cierre y envío ===== */
+$("btnClose").onclick = async () => {
+  if (!confirm("¿Cerrar la captura con " + lista.length + " asistentes?")) return;
+  const t = ahora();
+  captura.fin = t.fecha + " " + t.hora; captura.estado = "cerrada";
+  await DB.put("capturas", captura);
+  openClose();
+};
+function openClose() {
+  $("closeInfo").textContent = lista.length + " asistentes · " + (captura.evento ? captura.evento + " · " : "") +
+    captura.lugar + " · " + captura.inicio + (captura.fin ? " a " + captura.fin.split(" ")[1] : "");
+  $("inEmail").value = store.get("rut.email") || "";
+  show("vClose");
+}
+$("btnBack").onclick = async () => {
+  captura.estado = "abierta"; captura.fin = ""; await DB.put("capturas", captura);
+  store.set("rut.capturaActiva", captura.id);
+  renderScan(); show("vScan"); startCamera();
+};
+
+function ordenados() { return lista.slice().sort((a, b) => a.ts - b.ts); }
+function asunto() {
+  return "Asistencia " + (captura.evento ? captura.evento + " - " : "") + captura.lugar + " - " + captura.inicio.split(" ")[0];
+}
+function cuerpo() {
+  const lineas = ordenados().map((a, i) => (i + 1) + ". " + a.rut + "  " + a.fecha + " " + a.hora);
+  return [
+    "Evento: " + (captura.evento || "-"),
+    "Lugar: " + captura.lugar,
+    "Inicio: " + captura.inicio,
+    "Cierre: " + (captura.fin || "-"),
+    "Total asistentes: " + lista.length,
+    "",
+    "N°. RUT  Fecha Hora",
+    ...lineas,
+    "",
+    "Generado por Asistencia RUT"
+  ].join("\n");
+}
+function csvFile() {
+  const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = [["N", "RUT", "Fecha", "Hora", "Lugar", "Evento"]]
+    .concat(ordenados().map((a, i) => [i + 1, a.rut, a.fecha, a.hora, captura.lugar, captura.evento]));
+  const csv = "﻿" + rows.map(r => r.map(esc).join(";")).join("\r\n"); // BOM + ";" para Excel en español
+  const name = asunto().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "_") + ".csv";
+  return new File([csv], name, { type: "text/csv" });
+}
+function emails() {
+  const v = $("inEmail").value.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+  const bad = v.filter(e => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (!v.length || bad.length) { alert("Revise el correo destino."); $("inEmail").focus(); return null; }
+  store.set("rut.email", v.join(", "));
+  return v;
+}
+$("btnMail").onclick = () => {
+  const to = emails(); if (!to) return;
+  location.href = "mailto:" + to.map(encodeURIComponent).join(",") +
+    "?subject=" + encodeURIComponent(asunto()) + "&body=" + encodeURIComponent(cuerpo());
+};
+$("btnShare").onclick = async () => {
+  const f = csvFile();
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: asunto(), text: asunto() + " (" + lista.length + " asistentes)" }); } catch (_) {}
+  } else { // descarga si el navegador no permite compartir archivos
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+};
+$("btnFinish").onclick = async () => {
+  captura.estado = "enviada"; await DB.put("capturas", captura);
+  store.del("rut.capturaActiva");
+  captura = null; lista = [];
+  $("inEvento").value = ""; $("inLugar").value = store.get("rut.ultimoLugar") || "";
+  await renderHist(); show("vStart");
+};
+
+/* ===== Historial ===== */
+async function renderHist() {
+  const caps = (await DB.all("capturas")).filter(c => c.estado !== "abierta").sort((a, b) => b.id.localeCompare(a.id)).slice(0, 20);
+  $("cardHist").hidden = !caps.length;
+  const ul = $("histList"); ul.innerHTML = "";
+  for (const c of caps) {
+    const n = (await DB.asistentes(c.id)).length;
+    const li = document.createElement("li");
+    li.style.cursor = "pointer";
+    li.innerHTML = "<span></span><span></span>";
+    li.children[0].textContent = (c.evento ? c.evento + " · " : "") + c.lugar;
+    li.children[1].textContent = c.inicio.split(" ")[0] + " · " + n;
+    li.onclick = async () => { captura = c; lista = await DB.asistentes(c.id); openClose(); };
+    ul.appendChild(li);
+  }
+}
+
+/* ===== Sonido y vibración ===== */
+let audioCtx = null;
+function unlockAudio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (_) {}
+}
+function beep(kind) {
+  if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 150 : kind === "dup" ? [80, 60, 80] : [250, 100, 250]);
+  if (!audioCtx) return;
+  const tones = kind === "ok" ? [[880, 0, .12], [1320, .13, .15]] : kind === "dup" ? [[660, 0, .15]] : [[220, 0, .25], [180, .28, .3]];
+  for (const [f, t, d] of tones) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = kind === "err" ? "square" : "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(.18, audioCtx.currentTime + t);
+    g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime + t + d);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + d + .02);
+  }
+}
+document.addEventListener("pointerdown", unlockAudio, { once: true });
+
+/* ===== Arranque: retoma una captura abierta ===== */
+(async function init() {
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {}
+  await DB.open();
+  $("inLugar").value = store.get("rut.ultimoLugar") || "";
+  const activa = store.get("rut.capturaActiva");
+  if (activa) {
+    const c = await DB.get("capturas", activa);
+    if (c) {
+      captura = c; lista = await DB.asistentes(c.id);
+      if (c.estado === "abierta") { renderScan(); show("vScan"); startCamera(); return; }
+      openClose(); return;
+    }
+  }
+  await renderHist(); show("vStart");
+})();
+</script>
+</body>
+</html>
